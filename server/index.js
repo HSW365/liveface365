@@ -15,7 +15,7 @@ const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SEC
 const origins = (process.env.FRONTEND_ORIGINS || 'https://hsw365.github.io,https://hsw365.net').split(',').map(s => s.trim()).filter(Boolean);
 app.set('trust proxy', 1);
 app.use(helmet());
-app.use(cors({ origin(origin, cb) { if (!origin || origins.includes(origin)) return cb(null, true); return cb(new Error('Origin is not allowed.')); }, methods: ['GET','POST','OPTIONS'], allowedHeaders: ['Content-Type','Authorization'] }));
+app.use(cors({ origin(origin, cb) { if (!origin || origins.includes(origin)) return cb(null, true); return cb(new Error('Origin is not allowed.')); }, methods: ['GET','POST','OPTIONS'], allowedHeaders: ['Content-Type','Authorization','X-HSW-Owner'] }));
 const authLimit = rateLimit({ windowMs: 900000, limit: 12, standardHeaders: 'draft-7', legacyHeaders: false });
 const apiLimit = rateLimit({ windowMs: 60000, limit: 90, standardHeaders: 'draft-7', legacyHeaders: false });
 
@@ -23,11 +23,34 @@ async function migrate() {
   await pool.query('CREATE TABLE IF NOT EXISTS users (id UUID PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
   await pool.query('CREATE TABLE IF NOT EXISTS subscriptions (id UUID PRIMARY KEY, user_id UUID UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE, stripe_customer_id TEXT UNIQUE, stripe_subscription_id TEXT UNIQUE, stripe_price_id TEXT, plan TEXT NOT NULL DEFAULT \'free\', status TEXT NOT NULL DEFAULT \'inactive\', current_period_end TIMESTAMPTZ, cancel_at_period_end BOOLEAN NOT NULL DEFAULT FALSE, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())');
 }
+// ---- HSW365 owner (PIN login) -------------------------------------------------------------
+// The owner signs in with a PIN through owner-login.js; the browser then sends the signed owner token in
+// X-HSW-Owner. It is never trusted as-is: it is re-checked with the HSW365 owner-pin service (positive
+// results cached 5 minutes). Owner accounts (by email or verified token) get every plan with no billing.
+const OWNER_PIN_URL = 'https://lsxdlmrjrcivxwgfkpop.supabase.co/functions/v1/owner-pin';
+const OWNER_EMAILS = ['hsw365media@gmail.com', 'hoodstarent365@gmail.com'];
+const OWNER_PLAN = 'studio';
+const ownerChecks = new Map();
+async function ownerTokenOk(token) {
+  token = String(token || '').trim();
+  if (!token || token.length > 512) return false;
+  const now = Date.now();
+  if ((ownerChecks.get(token) || 0) > now) return true;
+  try {
+    const r = await fetch(OWNER_PIN_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ a: 'verify', token }), signal: AbortSignal.timeout(6000) });
+    const d = await r.json().catch(() => null);
+    if (d && d.ok === true) { if (ownerChecks.size > 500) ownerChecks.clear(); ownerChecks.set(token, now + 300000); return true; }
+  } catch { /* owner-pin unreachable: not verified */ }
+  return false;
+}
+const isOwnerEmail = (email) => OWNER_EMAILS.includes(String(email || '').trim().toLowerCase());
+const ownerSubscription = () => ({ plan: OWNER_PLAN, status: 'active', currentPeriodEnd: null, cancelAtPeriodEnd: false, owner: true, unlimited: true });
 function tokenFor(user) { return jwt.sign({ sub: user.id, email: user.email }, process.env.JWT_SECRET, { expiresIn: '7d', issuer: 'liveface365-api', audience: 'liveface365-client' }); }
-function auth(req,res,next) {
+async function auth(req,res,next) {
+  if (req.get('x-hsw-owner') && await ownerTokenOk(req.get('x-hsw-owner'))) { req.identity = { owner: true, email: OWNER_EMAILS[0] }; return next(); }
   const h = req.get('authorization') || '';
   if (!h.startsWith('Bearer ')) return res.status(401).json({ error: 'Sign in to continue.' });
-  try { req.identity = jwt.verify(h.slice(7), process.env.JWT_SECRET, { issuer: 'liveface365-api', audience: 'liveface365-client' }); next(); }
+  try { req.identity = jwt.verify(h.slice(7), process.env.JWT_SECRET, { issuer: 'liveface365-api', audience: 'liveface365-client' }); if (isOwnerEmail(req.identity.email)) req.identity.owner = true; next(); }
   catch { return res.status(401).json({ error: 'Session expired. Sign in again.' }); }
 }
 function planFor(price) { if (price && price === process.env.STRIPE_CREATOR_PRICE_ID) return 'creator'; if (price && price === process.env.STRIPE_STUDIO_PRICE_ID) return 'studio'; return 'free'; }
@@ -57,14 +80,17 @@ app.post('/api/auth/login', authLimit, express.json({limit:'10kb'}), async (req,
   } catch(e) { console.error('login',e.message); res.status(500).json({error:'Could not sign in.'}); }
 });
 app.get('/api/me', auth, async (req,res) => {
+  if (req.identity.owner && !req.identity.sub) return res.json({ user: { id: 'owner', email: req.identity.email, owner: true }, subscription: ownerSubscription() });
   try {
     const q = await pool.query('SELECT u.id,u.email,s.plan,s.status,s.current_period_end,s.cancel_at_period_end FROM users u LEFT JOIN subscriptions s ON s.user_id=u.id WHERE u.id=$1',[req.identity.sub]);
     if(!q.rows[0]) return res.status(404).json({error:'Account not found.'});
     const r=q.rows[0], active=['active','trialing'].includes(r.status);
+    if (req.identity.owner || isOwnerEmail(r.email)) return res.json({ user: { id: r.id, email: r.email, owner: true }, subscription: ownerSubscription() });
     res.json({user:{id:r.id,email:r.email},subscription:{plan:active?(r.plan||'free'):'free',status:r.status||'inactive',currentPeriodEnd:r.current_period_end,cancelAtPeriodEnd:Boolean(r.cancel_at_period_end)}});
   } catch(e) { console.error('me',e.message); res.status(500).json({error:'Could not load account.'}); }
 });
 app.post('/api/billing/checkout', apiLimit, express.json({limit:'10kb'}), auth, async (req,res) => {
+  if(req.identity.owner) return res.status(409).json({error:'Owner VIP: every plan is already on, free. No checkout needed.', owner:true});
   if(!stripe) return res.status(503).json({error:'Billing is not configured yet.'});
   const plan=req.body?.plan, price=plan==='creator'?process.env.STRIPE_CREATOR_PRICE_ID:plan==='studio'?process.env.STRIPE_STUDIO_PRICE_ID:null;
   if(!price) return res.status(400).json({error:'Choose a valid subscription plan.'});
@@ -79,6 +105,7 @@ app.post('/api/billing/checkout', apiLimit, express.json({limit:'10kb'}), auth, 
   } catch(e) { console.error('checkout',e.message); res.status(502).json({error:'Could not start checkout. Verify Stripe price IDs and account configuration.'}); }
 });
 app.post('/api/billing/portal', apiLimit, express.json({limit:'2kb'}), auth, async (req,res) => {
+  if(req.identity.owner) return res.status(409).json({error:'Owner VIP: there is no billing on the owner account.', owner:true});
   if(!stripe) return res.status(503).json({error:'Billing is not configured yet.'});
   try {
     const q=await pool.query('SELECT stripe_customer_id FROM subscriptions WHERE user_id=$1 AND stripe_customer_id IS NOT NULL',[req.identity.sub]);

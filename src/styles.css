@@ -167,3 +167,10 @@ button{cursor:pointer}
 .account-action{cursor:pointer;background:transparent;border:1px solid var(--border,#dedee5);padding:8px 12px;border-radius:8px;color:inherit}
 .plan-cards button{display:flex;align-items:center;justify-content:center;gap:6px}
 @media(max-width:620px){.account-auth-heading,.signed-in-panel{flex-direction:column}.auth-switch{width:100%}.auth-switch button{flex:1}.auth-submit{width:100%}}
+
+/* HSW365 owner VIP */
+.plan-chip.vip-chip{display:flex;color:#1f3a00;background:var(--lime)}
+.profile-button.vip .profile-copy small{color:var(--purple-dark);font-weight:700}
+.status-tag.vip-tag{background:var(--lime);color:#1f3a00;border-color:transparent}
+.vip-panel{border-color:#cbbcff;background:#f6f2ff}
+.plan-cards article button.vip-included,.plan-featured button.vip-included{background:#eef9dd;color:#2d4d00;border-color:#cdeaa0;cursor:default}
