@@ -5,3 +5,13 @@ dist
 !.env.example
 .DS_Store
 *.log
+*.pem
+*.key
+*.p12
+*.p8
+*.mobileprovision
+*.keystore
+*.jks
+service-account*.json
+secrets/
+*.sqlite
