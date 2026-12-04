@@ -255,20 +255,8 @@ function App() {
     notify('Signed out.');
   };
 
-  const startCheckout = async (plan) => {
-    if (!sessionToken) { setActiveNav('Account & billing'); setAuthError('Sign in or create an account before choosing a subscription.'); notify('Sign in to continue to checkout.'); return; }
-    try {
-      const data = await apiCall('/api/billing/checkout', { method: 'POST', body: JSON.stringify({ plan }) });
-      window.location.assign(data.url);
-    } catch (error) { setAuthError(error.message); notify(error.message); }
-  };
-
-  const openBillingPortal = async () => {
-    try {
-      const data = await apiCall('/api/billing/portal', { method: 'POST', body: JSON.stringify({}) });
-      window.location.assign(data.url);
-    } catch (error) { setAuthError(error.message); notify(error.message); }
-  };
+  const startCheckout = () => { notify('Paid plans are not active. Direct payment instructions are below.'); document.getElementById('direct-payments')?.scrollIntoView({behavior:'smooth'}); };
+  const openBillingPortal = () => notify('Direct payment subscriptions require administrator verification.');
 
   const copySetup = async () => {
     const text = 'LiveFace365 streaming setup\n1. Open OBS Studio.\n2. Add a Video Capture Device for your camera.\n3. Add a Browser Source for supported LiveFace365 overlays when available.\n4. In your streaming platform, use its official stream key and destination. Never share your stream key.';
@@ -323,7 +311,7 @@ function App() {
           <div className="topbar-actions">
             <span className="plan-chip"><Sparkles size={13} /> PREVIEW MODE</span>
             <button className="icon-button" aria-label="Help" onClick={() => setShowHelp(true)}><CircleHelp size={19} /></button>
-            <button className="upgrade-button" onClick={() => notify('Subscription checkout will be connected in the billing phase.')}>Upgrade <ArrowUpRight size={15} /></button>
+            <button className="upgrade-button" onClick={() => setActiveNav('Account & billing')}>Upgrade <ArrowUpRight size={15} /></button>
           </div>
         </header>
 
@@ -423,14 +411,14 @@ function App() {
           <div className="backend-warning"><Server size={21}/><div><strong>No production backend is connected.</strong><p>GitHub Pages hosts static files. Accounts, billing, AI processing and protected APIs need a separate server-side layer.</p></div></div>
           <div className="backend-cards">{[
             ['01','Authentication','Sign-in, sessions, password recovery and account ownership.',LockKeyhole,'NOT BUILT'],
-            ['02','Billing & entitlements','Stripe Checkout, verified webhooks, cancellation and paid access.',Zap,'NOT CONNECTED'],
+            ['02','Billing & entitlements','Direct payment verification, cancellation and paid access.',Zap,'NOT CONNECTED'],
             ['03','Processing API','Rendering jobs, provider credentials and usage limits.',WandSparkles,'NOT CONNECTED'],
             ['04','Streaming output','Supported output path and platform integration health.',Radio,'NOT BUILT'],
             ['05','Privacy & data','Minimal account storage, retention, deletion and audit trail.',ShieldCheck,'NOT BUILT'],
             ['06','Operations','Error monitoring, rate limits, abuse protection and deployment checks.',Settings2,'NOT BUILT']
           ].map(([n,title,desc,Icon,status]) => <article className="backend-card" key={n}><div className="backend-card-top"><span>{n}</span><Icon size={18}/></div><h3>{title}</h3><p>{desc}</p><span className="backend-state">{status}</span></article>)}</div>
           <div className="system-table build-order"><div className="system-table-head"><div><span className="step-label">IMPLEMENTATION ORDER</span><h2>Build the foundation first.</h2></div></div>
-            {[['01','Choose the API and data layer','Use a server host and database compatible with the existing app and budget.'],['02','Connect identity and billing','Keep Stripe secret keys server-side; verify signed webhooks before granting access.'],['03','Enforce plan access','Check subscription entitlements on the server, not just in the UI.'],['04','Integrate processing and output','Choose the provider, then test consent, latency, reliability and failure handling.']].map(([n,title,desc]) => <div className="build-row" key={n}><span>{n}</span><div><strong>{title}</strong><small>{desc}</small></div></div>)}
+            {[['01','Choose the API and data layer','Use a server host and database compatible with the existing app and budget.'],['02','Connect identity and billing','Verify direct payments on the server before granting access.'],['03','Enforce plan access','Check subscription entitlements on the server, not just in the UI.'],['04','Integrate processing and output','Choose the provider, then test consent, latency, reliability and failure handling.']].map(([n,title,desc]) => <div className="build-row" key={n}><span>{n}</span><div><strong>{title}</strong><small>{desc}</small></div></div>)}
           </div>
         </section>}
         {activeNav === 'Account & billing' && <section className="systems-page">
@@ -444,10 +432,10 @@ function App() {
             <button className="modal-primary auth-submit" type="submit" disabled={authBusy || !apiBase}>{authBusy ? 'Please wait…' : authMode === 'register' ? 'Create account' : 'Sign in'} <ArrowUpRight size={15} /></button>
             {!apiBase && <p className="auth-note">The backend must be deployed and VITE_API_BASE_URL set in the Pages build before sign-in can work.</p>}
           </form>}
-          {account && <div className="account-auth-panel signed-in-panel"><div><small>ACCOUNT STATUS</small><strong>{subscription?.status || 'inactive'}</strong><p>Paid access is granted only after Stripe confirms the subscription through a verified webhook.</p></div><button className="control-button" onClick={openBillingPortal}>Manage billing <ExternalLink size={15}/></button></div>}
-          <div className="plans-heading"><span className="step-label">PROPOSED PLANS</span><h2>Simple tiers. Clear value.</h2><p>These prices are proposals, not active Stripe products.</p></div>
+          {account && <div className="account-auth-panel signed-in-panel"><div><small>ACCOUNT STATUS</small><strong>{subscription?.status || 'inactive'}</strong><p>Direct payments require administrator verification; automatic activation is not available.</p></div><button className="control-button" onClick={openBillingPortal}>Manage billing <ExternalLink size={15}/></button></div>}
+          <section id="direct-payments" className="account-auth-panel"><h2>Direct payments</h2><p>Cash App: <a href="https://cash.app/$hsw365" target="_blank" rel="noopener noreferrer">$hsw365</a></p><p>Zelle: <strong>elvintorressr@gmail.com</strong></p><p>Paid plans are not active yet. Do not send subscription payments until availability and terms are confirmed. Payments do not automatically activate access.</p></section><div className="plans-heading"><span className="step-label">PROPOSED PLANS</span><h2>Simple tiers. Clear value.</h2><p>These prices are proposals; paid plans are not active.</p></div>
           <div className="plan-cards"><article><small>01 / START</small><h3>Free</h3><div className="plan-price">$0 <span>/ month</span></div><p>Explore the interface and test local camera preview.</p><ul><li>Camera preview</li><li>Look library</li><li>Setup guidance</li></ul><button onClick={() => { setActiveNav('Studio'); notify('Free preview is available.'); }}>Open free preview</button></article><article className="plan-featured"><small>02 / CREATOR</small><h3>Creator Pro</h3><div className="plan-price">$12 <span>/ month</span></div><p>Proposed plan for creators who need more tools.</p><ul><li>Planned creator features</li><li>Account workspace</li><li>Usage controls</li></ul><button onClick={() => startCheckout('creator')}>Choose Creator Pro <ArrowUpRight size={14}/></button></article><article><small>03 / STUDIO</small><h3>Studio Pro</h3><div className="plan-price">$25 <span>/ month</span></div><p>Proposed plan for advanced creator workflows.</p><ul><li>Planned studio features</li><li>Team controls</li><li>Priority processing</li></ul><button onClick={() => startCheckout('studio')}>Choose Studio Pro <ArrowUpRight size={14}/></button></article></div>
-          <div className="system-note"><LockKeyhole size={18}/><p><strong>Billing security.</strong> Stripe secret keys belong on the backend. Paid access must follow a verified webhook and server-side entitlement check.</p></div>
+          <div className="system-note"><LockKeyhole size={18}/><p><strong>Billing security.</strong> Paid access requires administrator verification and a server-side entitlement check.</p></div>
         </section>}
       </main>
 
